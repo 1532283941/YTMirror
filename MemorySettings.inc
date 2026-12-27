@@ -1,4 +1,4 @@
-// Native YouTube settings entry and memory list.
+// Native YouTube settings entrance; independent SwiftUI page.
 static const NSUInteger MirrorSettingsCategory = 0x594d6972;
 static const NSUInteger MirrorSettingsGroup = 0x594d6772;
 
@@ -20,11 +20,7 @@ static BOOL MirrorIntegerArgument(Method method, unsigned index) {
     return type[0] == 'Q' || type[0] == 'q' || type[0] == 'I' || type[0] == 'i';
 }
 
-#include "NativeMemoryItems.inc"
-#include "NativeMemoryIcons.inc"
-#include "NativeMemorySearch.inc"
-#include "NativeMemorySelection.inc"
-
+#include "MemoryLibraryBridge.inc"
 
 static id MirrorNativeIcon(void) {
     id icon = [NSClassFromString(@"YTIIcon") new];
@@ -46,35 +42,23 @@ static void MirrorApplyNativeSettingsItems(id settings, NSArray *items, NSUInteg
     }
 }
 
-static BOOL MirrorNativeItemsComplete(NSArray *items) {
-    NSUInteger expected = MAX((NSUInteger)1, RememberedVideos().count);
-    return items.count == expected;
-}
-
-static void MirrorReloadNativeMemory(id settings) {
-    if (![settings isKindOfClass:UIViewController.class]) return;
-    NSArray *items = MirrorNativeItems(settings);
-    if (!MirrorNativeItemsComplete(items)) return;
-    MirrorApplyNativeSettingsItems(settings, items, MirrorSettingsCategory);
-    SEL reload = NSSelectorFromString(@"reloadData");
-    if (MirrorMethodSignature(settings, reload, 2, 'v'))
-        ((void (*)(id, SEL))objc_msgSend)(settings, reload);
-}
-
 static void MirrorUpdateSettings(id manager, NSUInteger category) {
     id settings = nil;
     @try { settings = [manager valueForKey:@"_settingsViewControllerDelegate"]; }
     @catch (__unused NSException *error) { return; }
-    if (![settings isKindOfClass:UIViewController.class]) return;
-    NSArray *items = MirrorNativeItems(settings);
-    if (!MirrorNativeItemsComplete(items)) return;
-    MirrorApplyNativeSettingsItems(settings, items, category);
+    if (!MirrorIsSettingsController(settings)) return;
+    MirrorLatestSettings=settings;
+
+    id item=MirrorMemoryEntryItem(settings);
+    if (!item) return;
+
+    MirrorApplyNativeSettingsItems(settings, @[item], category);
+
 }
 
 static BOOL InstallMirrorSettings(void) {
-    BOOL coverReady=MirrorInstallNativeCover();
-    BOOL gridReady=MirrorInstallGridAction();
-    BOOL searchReady=MirrorInstallMemorySearch();
+
+    BOOL routingReady=MirrorInstallEntryRouting();
     static BOOL categoryInstalled, updateInstalled, groupsInstalled, titleInstalled, groupCategoriesInstalled;
     Class presentation = object_getClass(NSClassFromString(@"YTAppSettingsPresentationData"));
     SEL categorySelector = NSSelectorFromString(@"settingsCategoryOrder");
@@ -142,6 +126,7 @@ static BOOL InstallMirrorSettings(void) {
             if (!MirrorMethodSignature(group, initializer, 3, '@')) return current;
             group = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(group, initializer, MirrorSettingsGroup);
             if (!group) return current;
+
             NSMutableArray *result = current.mutableCopy;
             [result insertObject:group atIndex:0];
             return result;
@@ -149,7 +134,7 @@ static BOOL InstallMirrorSettings(void) {
         InstallHook(groupPresentation, groups, method, hook);
         groupsInstalled = YES;
     }
-    BOOL ready=coverReady && gridReady && searchReady && categoryInstalled && updateInstalled &&
+    BOOL ready=routingReady && categoryInstalled && updateInstalled &&
         groupsInstalled && titleInstalled && groupCategoriesInstalled;
     return ready;
 }

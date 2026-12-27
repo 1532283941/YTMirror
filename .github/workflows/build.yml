@@ -3,7 +3,7 @@ name: Build YTMirror
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "dev/**"]
 
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           bash build.sh
-          version="$(cat VERSION)"
+          version="$(tr -d '\r\n' < VERSION)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "file=YTMirror_${version}.dylib" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
