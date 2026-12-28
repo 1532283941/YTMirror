@@ -252,8 +252,9 @@ static void MirrorFetchPoster(NSString *identifier) {
     NSDictionary *record = MirrorRecords()[identifier];
     NSString *token = record[@"token"];
     NSURL *source = MirrorPosterURL(record[@"poster"]);
+    if (!token || !source || [MirrorPendingPosters() containsObject:token]) return;
     UIImage *local = MirrorLocalPoster(record);
-    if (!token || !source || !MirrorPosterNeedsFetch(record, local) || [MirrorPendingPosters() containsObject:token]) return;
+    if (!MirrorPosterNeedsFetch(record, local)) return;
     [MirrorPendingPosters() addObject:token];
     NSMutableOrderedSet<NSURL *> *urls = [NSMutableOrderedSet orderedSet];
     NSCharacterSet *valid = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"];

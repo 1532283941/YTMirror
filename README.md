@@ -29,7 +29,7 @@ YTMirror 是一款适用于 iOS YouTube 的水平镜像插件，最初旨在辅�
 
 #### 镜像记忆管理
 
-- 在 YouTube 设置中提供 Mirror Memory 入口，以独立的 SwiftUI 全屏页面管理镜像记忆。
+- 在 YouTube 设置中提供 Mirror Memory 入口，以独立的 SwiftUI 抽屉式页面管理镜像记忆。
 - 通过视频封面、标题和作者识别已保存镜像记忆的视频。
 - 按镜像记忆的添加时间倒序排列。
 - 支持通过视频标题及作者搜索。
@@ -78,7 +78,7 @@ This project was jointly developed by me and the ChatGPT 6.2 Sol model. I define
 
 #### Mirror Memory Management
 
-- Access Mirror Memory from YouTube Settings in an independent full-screen SwiftUI page.
+- Access Mirror Memory from YouTube Settings in an independent SwiftUI sheet.
 - Identify remembered videos by their thumbnail, title, and creator.
 - Sort mirror memories in reverse chronological order of addition.
 - Search by video title or creator.

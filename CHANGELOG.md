@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.15 — Public release
+
+- Present Mirror Memory as a native system sheet with a visible grabber and system dismissal gestures, instead of a full-screen page.
+- Fix Shorts seek-preview mirroring by resolving the active video's mirror state from the shared Shorts root when the preview sits outside the player.
+- Simplify rendering-state storage, memory-card geometry, menu callbacks, memory-list refreshes and local cover-request handling.
+- Preserve existing mirroring preferences, playback-session isolation, memory data, search, selection and deletion behavior.
+- Retain on-demand list and cover loading. Use the system presentation and transition without experimental preloading or custom animation handling.
+- Remove all development probes, diagnostic exports and test controls.
+
 ## 0.5.6 — Public release
 
 - Move mirroring and mirror memory to a single row in the first-level player menu for regular videos and Shorts. Tap the row to toggle playback mirroring; use the switch to save or clear the per-video preference.

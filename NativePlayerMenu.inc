@@ -127,8 +127,6 @@ static BOOL MirrorMenuApply(UIView *player,YTMirrorSession *captured,NSString *e
 @property(nonatomic) BOOL desired;
 @property(nonatomic) BOOL fontAdjusted;
 - (void)changed;
-- (void)rowControlTapped;
-- (void)rowTapped;
 - (void)performOnce;
 - (void)layoutNativeContent;
 @end
@@ -189,12 +187,6 @@ static BOOL MirrorMenuApply(UIView *player,YTMirrorSession *captured,NSString *e
     [self performOnce];
     [row sendActionsForControlEvents:UIControlEventTouchUpInside];
 }
-- (void)rowControlTapped{
-    [self performOnce];
-}
-- (void)rowTapped{
-    [self performOnce];
-}
 - (void)performOnce{
     if(self.handled || !NSThread.isMainThread)return;
     self.handled=YES;
@@ -252,7 +244,7 @@ static id MirrorMenuMake(UIView *player,YTMirrorSession *session,NSUInteger mode
     UISwitch *control=[[UISwitch alloc]initWithFrame:CGRectZero];
     [control setOn:IsVideoRemembered(session.videoID) animated:NO];
     YTMirrorMenuRelay *relay=[YTMirrorMenuRelay new];relay.mode=mode;relay.player=player;relay.session=session;relay.videoID=session.videoID;relay.control=control;
-    void (^handler)(id)=[^(__unused id action){[relay rowTapped];} copy];
+    void (^handler)(id)=[^(__unused id action){[relay performOnce];} copy];
     id action=((id(*)(id,SEL,id,id,id,id,id))objc_msgSend)(cls,make,title,@"",icon,identifier,handler);
     id rawRow=MirrorMenuRead(action,"_button");
     if(![action isKindOfClass:cls] || ![rawRow isKindOfClass:UIButton.class])return nil;
@@ -267,7 +259,7 @@ static id MirrorMenuMake(UIView *player,YTMirrorSession *session,NSUInteger mode
     objc_setAssociatedObject(row,&MirrorMenuRelayKey,relay,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ((void(*)(id,SEL,BOOL))objc_msgSend)(action,dismiss,YES);
     MirrorMenuInstallRowLayout([row class]);
-    [row addTarget:relay action:@selector(rowControlTapped) forControlEvents:UIControlEventTouchUpInside];
+    [row addTarget:relay action:@selector(performOnce) forControlEvents:UIControlEventTouchUpInside];
     [row setNeedsLayout];
     return action;
 }

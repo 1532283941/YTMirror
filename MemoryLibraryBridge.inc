@@ -136,9 +136,8 @@ static UICollectionView *MirrorEntryCollection(id sender) {
     return nil;
 }
 
-// A full-screen modal is isolated from the native settings navigation
-// controller. Inherit traits automatically, as FrameStep does; no extra
-// child layer, temporary navigation gesture state, or theme listener.
+// Present the SwiftUI memory library as an independent system sheet.
+// Inherit host traits automatically; UIKit handles the sheet dismissal gesture.
 static BOOL MirrorPresentSwiftUI(UIViewController *source, id sender, id entryItem) {
     if (MirrorMemoryPage && (MirrorMemoryPage.presentingViewController || MirrorMemoryPage.isBeingPresented))
         return YES;

@@ -14,12 +14,6 @@ static Class ControlsClass;
 @implementation YTMirrorTransform
 @end
 
-@interface YTMirrorState : NSObject
-@property (nonatomic, strong) NSMapTable<CALayer *, YTMirrorTransform *> *transforms;
-@end
-@implementation YTMirrorState
-@end
-
 static void SetSurfaceTransform(CALayer *surface, CATransform3D transform) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -46,23 +40,23 @@ static NSArray<CALayer *> *VideoRenderers(UIView *player) {
     return layers;
 }
 
-static void UpdateRenderers(YTMirrorState *state, NSArray<CALayer *> *renderers) {
-    for (CALayer *layer in state.transforms.keyEnumerator.allObjects) {
+static void UpdateRenderers(NSMapTable<CALayer *, YTMirrorTransform *> *transforms, NSArray<CALayer *> *renderers) {
+    for (CALayer *layer in transforms.keyEnumerator.allObjects) {
         if ([renderers containsObject:layer]) continue;
-        YTMirrorTransform *transform = [state.transforms objectForKey:layer];
+        YTMirrorTransform *transform = [transforms objectForKey:layer];
         if (CATransform3DEqualToTransform(layer.transform, transform.applied)) {
             SetSurfaceTransform(layer, transform.original);
         }
-        [state.transforms removeObjectForKey:layer];
+        [transforms removeObjectForKey:layer];
     }
 
     for (CALayer *layer in renderers) {
         CATransform3D current = layer.transform;
-        YTMirrorTransform *transform = [state.transforms objectForKey:layer];
+        YTMirrorTransform *transform = [transforms objectForKey:layer];
         if (!transform) {
             transform = [YTMirrorTransform new];
             transform.original = current;
-            [state.transforms setObject:transform forKey:layer];
+            [transforms setObject:transform forKey:layer];
         } else if (!CATransform3DEqualToTransform(current, transform.applied)) {
             transform.original = current;
         }
@@ -263,7 +257,7 @@ static YTMirrorSession *ResolveSession(UIView *player, UIViewController *control
 }
 
 static void UpdatePreview(UIView *host, YTMirrorSession *session) {
-    YTMirrorState *rendering = objc_getAssociatedObject(host, &PreviewStateKey);
+    NSMapTable<CALayer *, YTMirrorTransform *> *rendering = objc_getAssociatedObject(host, &PreviewStateKey);
     if (!session.enabled || session.live || !host.window) {
         if (rendering) {
             UpdateRenderers(rendering, @[]);
@@ -279,8 +273,7 @@ static void UpdatePreview(UIView *host, YTMirrorSession *session) {
         }
     }
     if (!rendering && pictures.count) {
-        rendering = [YTMirrorState new];
-        rendering.transforms = [NSMapTable weakToStrongObjectsMapTable];
+        rendering = [NSMapTable weakToStrongObjectsMapTable];
         objc_setAssociatedObject(host, &PreviewStateKey, rendering, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (rendering) UpdateRenderers(rendering, pictures);
@@ -291,12 +284,36 @@ static void UpdatePlayerPreviews(UIView *player, YTMirrorSession *session) {
     for (UIView *host in hosts) UpdatePreview(host, session);
 }
 
+// The shared Shorts scrubber belongs to the root, not to a specific player.
+// Never use an old item's session if the active reel ID has already changed.
+static YTMirrorSession *ActiveShortsPreviewSession(UIViewController *root) {
+    NSString *identifier = VideoID(Get(root, @"activeReelPlaybackVideoID"));
+    YTMirrorSession *session = objc_getAssociatedObject(root, &SessionKey);
+    return identifier && [session.videoID isEqualToString:identifier] ? session : nil;
+}
+
+static BOOL ShortsPreviewInRoot(UIView *host, UIViewController *root) {
+    UIView *rootView = root.viewIfLoaded;
+    return host.window && rootView.window == host.window &&
+        [host isDescendantOfView:rootView];
+}
+
+static void UpdateShortsPreviews(UIViewController *root) {
+    if (!root) return;
+    NSHashTable<UIView *> *hosts = objc_getAssociatedObject(root, &PreviewHostsKey);
+    if (!hosts.count) return;
+    YTMirrorSession *session = ActiveShortsPreviewSession(root);
+    for (UIView *host in hosts.allObjects) {
+        UpdatePreview(host, ShortsPreviewInRoot(host, root) ? session : nil);
+    }
+}
+
 // Playback state no longer depends on a player overlay button.
 static YTMirrorSession *RefreshPlayer(UIView *player, NSArray<CALayer *> *knownRenderers) {
     if (!player) return nil;
     UIViewController *controller = ControllerForPlayer(player);
     YTMirrorSession *session = ResolveSession(player, controller);
-    YTMirrorState *rendering = objc_getAssociatedObject(player, &StateKey);
+    NSMapTable<CALayer *, YTMirrorTransform *> *rendering = objc_getAssociatedObject(player, &StateKey);
     if (controller) {
         BindPlayback(player, controller, ShortsRoot(controller));
         YTMirrorBinding *reference = objc_getAssociatedObject(controller, &PlayerViewKey);
@@ -307,16 +324,21 @@ static YTMirrorSession *RefreshPlayer(UIView *player, NSArray<CALayer *> *knownR
         reference.player = player;
     }
     if (session.enabled && !session.live && !rendering) {
-        rendering = [YTMirrorState new];
-        rendering.transforms = [NSMapTable weakToStrongObjectsMapTable];
+        rendering = [NSMapTable weakToStrongObjectsMapTable];
         objc_setAssociatedObject(player, &StateKey, rendering, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (rendering) {
-        NSArray<CALayer *> *renderers = session.enabled && !session.live
-            ? (knownRenderers ?: VideoRenderers(player)) : @[];
-        UpdateRenderers(rendering, renderers);
+        if (session.enabled && !session.live) {
+            UpdateRenderers(rendering, knownRenderers ?: VideoRenderers(player));
+        } else {
+            UpdateRenderers(rendering, @[]);
+            objc_setAssociatedObject(player, &StateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
     UpdatePlayerPreviews(player, session);
+    // Read the root's own current state, even if this callback was for a
+    // preloaded/inactive player; do not propagate that player's session.
+    if (controller) UpdateShortsPreviews(PlaybackShortsRoot(player, controller));
     return session;
 }
 
@@ -366,8 +388,15 @@ static void RefreshPreviewHost(UIView *host) {
         if (player.window != host.window) player = nil;
     }
 
-    if (binding.player != player) {
-        NSHashTable<UIView *> *previous = objc_getAssociatedObject(binding.player, &PreviewHostsKey);
+    UIViewController *previewRoot = nil;
+    if (host.window && !player) {
+        UIViewController *candidate = ShortsRootForView(host);
+        if (ShortsPreviewInRoot(host, candidate)) previewRoot = candidate;
+    }
+
+    if (binding.player != player || binding.shortsRoot != previewRoot) {
+        id previousOwner = binding.player ?: (id)binding.shortsRoot;
+        NSHashTable<UIView *> *previous = objc_getAssociatedObject(previousOwner, &PreviewHostsKey);
         [previous removeObject:host];
         UpdatePreview(host, nil);
         if (!binding) {
@@ -375,14 +404,21 @@ static void RefreshPreviewHost(UIView *host) {
             objc_setAssociatedObject(host, &PreviewBindingKey, binding, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         binding.player = player;
-        if (player) {
-            NSHashTable<UIView *> *hosts = objc_getAssociatedObject(player, &PreviewHostsKey);
+        binding.shortsRoot = previewRoot;
+        id owner = player ?: (id)previewRoot;
+        if (owner) {
+            NSHashTable<UIView *> *hosts = objc_getAssociatedObject(owner, &PreviewHostsKey);
             if (!hosts) {
                 hosts = [NSHashTable weakObjectsHashTable];
-                objc_setAssociatedObject(player, &PreviewHostsKey, hosts, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(owner, &PreviewHostsKey, hosts, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
             [hosts addObject:host];
         }
+    }
+
+    if (previewRoot) {
+        UpdatePreview(host, ActiveShortsPreviewSession(previewRoot));
+        return;
     }
 
     UIViewController *controller = ControllerForPlayer(player);
@@ -547,7 +583,10 @@ static void InstallShortsExit(Class cls) {
     IMP hook = imp_implementationWithBlock(^(UIViewController *controller, BOOL animated) {
         BOOL exits = controller.isMovingFromParentViewController || controller.isBeingDismissed;
         ((void (*)(id, SEL, BOOL))original)(controller, selector, animated);
-        if (exits) objc_setAssociatedObject(controller, &SessionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (exits) {
+            objc_setAssociatedObject(controller, &SessionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            UpdateShortsPreviews(controller);
+        }
     });
     InstallHook(cls, selector, method, hook);
 }

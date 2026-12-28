@@ -65,7 +65,9 @@ private final class MemoryLibraryStore: ObservableObject {
         let current = rows.map(\.id).filter { ids.contains($0) }
         guard !current.isEmpty else { return }
         forget(current as NSArray)
-        reload()
+        // The store notification may already have refreshed the rows
+        // synchronously. Keep the fallback for a delayed/missing delivery.
+        if rows.contains(where: { ids.contains($0.id) }) { reload() }
     }
 
     func requestPoster(_ id: String) {
@@ -76,11 +78,13 @@ private final class MemoryLibraryStore: ObservableObject {
 
 // FrameStep's default video-card geometry, without clip duration or tags.
 private enum CardGeometry {
-    static let cover = CGRect(x: 16, y: 16, width: 144, height: 81)
-    static let title = CGRect(x: 172, y: 16, width: 202, height: 21)
-    static let author = CGRect(x: 172, y: 41, width: 202, height: 18)
-    static let referenceWidth: CGFloat = 390
-    static let rowGap: CGFloat = 12
+    static let coverWidth: CGFloat = 144
+    static let coverHeight: CGFloat = 81
+    static let rowInset: CGFloat = 16
+    static let rowVerticalInset: CGFloat = 6
+    static let contentGap: CGFloat = 12
+    static let labelGap: CGFloat = 4
+    static let labelTrailing: CGFloat = 16
     static let radius: CGFloat = 8
 }
 
@@ -93,7 +97,7 @@ private struct Cover: View {
     var body: some View {
         Rectangle()
             .fill(Color(uiColor: .secondarySystemBackground))
-            .frame(width: CardGeometry.cover.width, height: CardGeometry.cover.height)
+            .frame(width: CardGeometry.coverWidth, height: CardGeometry.coverHeight)
             .overlay {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
@@ -115,7 +119,7 @@ private struct Cover: View {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(ceil(CardGeometry.cover.width * displayScale))),
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(ceil(CardGeometry.coverWidth * displayScale))),
             kCGImageSourceShouldCacheImmediately: true
         ]
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
@@ -128,53 +132,35 @@ private struct LibraryCard: View {
     let requestPoster: () -> Void
 
     var body: some View {
-        let labelsLeft = max(CardGeometry.cover.maxX, CardGeometry.title.minX)
-        let rowTop = min(CardGeometry.cover.minY, CardGeometry.title.minY)
-        HStack(alignment: .top, spacing: labelsLeft - CardGeometry.cover.maxX) {
+        HStack(alignment: .top, spacing: CardGeometry.contentGap) {
             Cover(row: row, request: requestPoster)
-                .padding(.top, CardGeometry.cover.minY - rowTop)
-            VStack(alignment: .leading, spacing: max(0, CardGeometry.author.minY - CardGeometry.title.maxY)) {
+            VStack(alignment: .leading, spacing: CardGeometry.labelGap) {
                 Text(row.title)
                     .font(.system(size: 15, weight: .regular))
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, max(0, CardGeometry.title.minX - labelsLeft))
-                    .padding(.trailing, trailing(for: CardGeometry.title))
+                    .padding(.trailing, CardGeometry.labelTrailing)
                 if !row.author.isEmpty {
                     Text(row.author)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
-                        .padding(.leading, max(0, CardGeometry.author.minX - labelsLeft))
-                        .padding(.trailing, trailing(for: CardGeometry.author))
+                        .padding(.trailing, CardGeometry.labelTrailing)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(.top, CardGeometry.title.minY - rowTop)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-    }
-
-    private func trailing(for box: CGRect) -> CGFloat {
-        min(CardGeometry.referenceWidth / 2, max(0, CardGeometry.referenceWidth - box.maxX))
     }
 }
 
 private struct CardRow: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .listRowInsets(EdgeInsets(top: CardGeometry.rowGap / 2, leading: CardGeometry.cover.minX,
-                                      bottom: CardGeometry.rowGap / 2, trailing: CardGeometry.cover.minX))
+            .listRowInsets(EdgeInsets(top: CardGeometry.rowVerticalInset, leading: CardGeometry.rowInset,
+                                      bottom: CardGeometry.rowVerticalInset, trailing: CardGeometry.rowInset))
             .listRowSeparator(.hidden)
-    }
-}
-
-private final class MemoryLibraryNavigation {
-    let swipeRows = NSHashTable<MemorySwipeRowView>.weakObjects()
-
-    func hasRevealedRow(at point: CGPoint, in container: UIView) -> Bool {
-        swipeRows.allObjects.contains { $0.isRevealed(at: point, in: container) }
     }
 }
 
@@ -199,19 +185,17 @@ private struct MemoryRemoval: Identifiable {
 
 private struct MemoryLibraryRoot: View {
     @ObservedObject var store: MemoryLibraryStore
-    let navigation: MemoryLibraryNavigation
     let close: () -> Void
 
     var body: some View {
         NavigationStack {
-            LibraryScreen(store: store, navigation: navigation, close: close)
+            LibraryScreen(store: store, close: close)
         }
     }
 }
 
 private struct LibraryScreen: View {
     @ObservedObject var store: MemoryLibraryStore
-    let navigation: MemoryLibraryNavigation
     let close: () -> Void
     @State private var query = ""
     @State private var searchPresented = false
@@ -301,11 +285,6 @@ private struct LibraryScreen: View {
         List(selection: selecting ? $selection : nil) {
             ForEach(rows) { row in
                 card(row)
-                    .background {
-                        if !selecting {
-                            MemorySwipeRowGeometry(navigation: navigation, inset: CardGeometry.cover.minX)
-                        }
-                    }
                     .modifier(CardRow())
                     .tag(row.id)
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -393,172 +372,47 @@ private struct LibraryScreen: View {
     }
 }
 
-private final class MemorySwipeRowView: UIView {
-    var inset: CGFloat = 16
-
-    func isRevealed(at point: CGPoint, in container: UIView) -> Bool {
-        guard window != nil, window === container.window, bounds.width > 1 else { return false }
-        var ancestor = superview
-        var list: UIScrollView?
-        while let current = ancestor {
-            if current.isHidden || current.alpha < 0.05 { return false }
-            if let scroll = current as? UIScrollView {
-                list = scroll
-                break
-            }
-            ancestor = current.superview
-        }
-        guard let list, list.isDescendant(of: container) else { return false }
-        let touch = container.convert(point, to: list)
-        let row = convert(bounds, to: list)
-        let visible = list.bounds
-        guard visible.contains(touch), row.minY <= touch.y, touch.y <= row.maxY,
-              row.maxY > visible.minY, row.minY < visible.maxY else { return false }
-        let left = visible.minX + list.adjustedContentInset.left
-        let right = visible.maxX - list.adjustedContentInset.right
-        let rtl = list.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        // A revealed native row shifts beyond its normal leading inset.
-        // Also cover layouts in which native List shrinks its content width.
-        if rtl {
-            return row.maxX > right + 6 || row.minX - left > inset + 45
-        }
-        return row.minX < left - 6 || right - row.maxX > inset + 45
-    }
+@MainActor
+private final class MemoryLibraryActionTarget {
+    weak var controller: MemoryLibraryController?
 }
-
-private struct MemorySwipeRowGeometry: UIViewRepresentable {
-    let navigation: MemoryLibraryNavigation
-    let inset: CGFloat
-
-    func makeUIView(context: Context) -> MemorySwipeRowView {
-        let view = MemorySwipeRowView()
-        view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
-        updateUIView(view, context: context)
-        return view
-    }
-
-    func updateUIView(_ view: MemorySwipeRowView, context: Context) {
-        view.inset = inset
-        navigation.swipeRows.add(view)
-    }
-}
-
 
 @MainActor
-private final class MemoryLibraryController: UIViewController, UIGestureRecognizerDelegate {
-    private let store: MemoryLibraryStore
-    private let navigation = MemoryLibraryNavigation()
+private final class MemoryLibraryController: UIHostingController<MemoryLibraryRoot>, UISheetPresentationControllerDelegate {
     private let onWillExit: () -> Void
     private let onExit: () -> Void
-    private var host: UIHostingController<MemoryLibraryRoot>?
     private var closing = false
     private var didNotifyExit = false
-    private var edgeSwipe: UIScreenEdgePanGestureRecognizer?
-    private weak var activeCloseSwipe: UIPanGestureRecognizer?
-    private weak var swipeScrollView: UIScrollView?
-    private var contentSwipeNearEdge = false
-    private var closeSwipeMovementAnchor: CGFloat = 0
-    private var lastCloseSwipeAdvance: TimeInterval = 0
 
     init(store: MemoryLibraryStore, onWillExit: @escaping () -> Void, onExit: @escaping () -> Void) {
-        self.store = store
         self.onWillExit = onWillExit
         self.onExit = onExit
-        super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .fullScreen
+        // The SwiftUI root owns this relay; the relay references its controller
+        // weakly so the close action never creates a retain cycle.
+        let target = MemoryLibraryActionTarget()
+        super.init(rootView: MemoryLibraryRoot(store: store, close: {
+            target.controller?.closePage()
+        }))
+        target.controller = self
+        modalPresentationStyle = .pageSheet
         modalTransitionStyle = .coverVertical
+        if let sheet = sheetPresentationController {
+            sheet.detents = [.large()]
+            sheet.prefersGrabberVisible = true
+            sheet.delegate = self
+        }
     }
 
-    required init?(coder: NSCoder) { return nil }
+    required dynamic init?(coder: NSCoder) { return nil }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        let child = UIHostingController(rootView: MemoryLibraryRoot(store: store, navigation: navigation, close: { [weak self] in
-            self?.closePage()
-        }))
-        host = child
-        addChild(child)
-        child.view.frame = view.bounds
-        child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(child.view)
-        child.didMove(toParent: self)
-
-        let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleCloseSwipe(_:)))
-        edge.edges = direction > 0 ? .left : .right
-        edge.maximumNumberOfTouches = 1
-        edge.cancelsTouchesInView = true
-        edge.delegate = self
-        view.addGestureRecognizer(edge)
-        edgeSwipe = edge
-
-        let swipe = UIPanGestureRecognizer(target: self, action: #selector(handleCloseSwipe(_:)))
-        swipe.maximumNumberOfTouches = 1
-        swipe.cancelsTouchesInView = true
-        swipe.delegate = self
-        view.addGestureRecognizer(swipe)
+        presentationController?.delegate = self
     }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
-
-    private var direction: CGFloat { view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1 }
-    private var canClose: Bool {
-        !closing && !isBeingPresented && !isBeingDismissed &&
-            presentingViewController != nil && viewIfLoaded?.window != nil && presentedViewController == nil
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard canClose else { return false }
-        let point = touch.location(in: view)
-        let edgeDistance = direction > 0 ? point.x - view.bounds.minX : view.bounds.maxX - point.x
-        if gestureRecognizer === edgeSwipe { return edgeDistance <= 24 }
-        guard edgeDistance > 12 else { return false }
-        // FrameStep: right swipe on a revealed row closes that row first.
-        if edgeDistance > 24, navigation.hasRevealedRow(at: point, in: view) { return false }
-        contentSwipeNearEdge = edgeDistance <= 24
-        swipeScrollView = nil
-        var candidate = touch.view
-        while let current = candidate, current !== view {
-            if current is UITextInput { return false }
-            if let scroll = current as? UIScrollView {
-                let inset = scroll.adjustedContentInset
-                let horizontal = scroll.contentSize.width + inset.left + inset.right > scroll.bounds.width + 1
-                let vertical = scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height + 1
-                if scroll.alwaysBounceHorizontal || (horizontal && !scroll.alwaysBounceVertical && !vertical) {
-                    return false
-                }
-                if swipeScrollView == nil { swipeScrollView = scroll }
-            }
-            candidate = current.superview
-        }
-        return swipeScrollView != nil ||
-            (point.y >= view.safeAreaInsets.top + 88 && point.y <= view.bounds.maxY - view.safeAreaInsets.bottom - 52)
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard canClose, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-        let velocity = pan.velocity(in: view)
-        let displacement = pan.translation(in: view)
-        let motion = velocity == .zero ? displacement : velocity
-        return direction * motion.x > 1.25 * abs(motion.y)
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        if canClose, let edge = edgeSwipe, otherGestureRecognizer === edge, gestureRecognizer !== edge {
-            return false
-        }
-        if canClose, let edge = edgeSwipe, gestureRecognizer === edge,
-           let otherView = otherGestureRecognizer.view,
-           otherView === view || otherView.isDescendant(of: view) || view.isDescendant(of: otherView) {
-            return otherGestureRecognizer is UIPanGestureRecognizer || otherGestureRecognizer is UISwipeGestureRecognizer
-        }
-        guard canClose, let scroll = swipeScrollView, let other = otherGestureRecognizer.view,
-              other === scroll || other.isDescendant(of: scroll) else { return false }
-        return otherGestureRecognizer is UIPanGestureRecognizer || otherGestureRecognizer is UISwipeGestureRecognizer
-    }
 
     private func notifyExit() {
         guard !didNotifyExit else { return }
@@ -566,58 +420,31 @@ private final class MemoryLibraryController: UIViewController, UIGestureRecogniz
         onExit()
     }
 
+    // UIKit may cancel a drag. Only a completed dismissal releases the entry.
+    func presentationControllerWillDismiss(_ presentationController: UIPresentationController) {
+        onWillExit()
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        notifyExit()
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        // A dismissal other than our close button/gesture also releases the
-        // entrance state. Showing another modal is not exit.
+        // Programmatic or external dismissal fallback, not a temporary modal.
         if !closing && (isBeingDismissed || presentingViewController == nil) {
             notifyExit()
         }
     }
 
     private func closePage() {
-        guard canClose else { return }
+        guard !closing, !isBeingPresented, !isBeingDismissed,
+              presentingViewController != nil, viewIfLoaded?.window != nil,
+              presentedViewController == nil else { return }
         closing = true
         view.endEditing(true)
-        // All confirmed close actions enter here. Deselect the entry and
-        // start the modal dismissal within the same user-action callback.
         onWillExit()
         dismiss(animated: true) { [self] in notifyExit() }
-    }
-
-    @objc private func handleCloseSwipe(_ gesture: UIPanGestureRecognizer) {
-        switch gesture.state {
-        case .began:
-            guard canClose, activeCloseSwipe == nil else { return }
-            activeCloseSwipe = gesture
-            closeSwipeMovementAnchor = direction * gesture.translation(in: view).x
-            lastCloseSwipeAdvance = ProcessInfo.processInfo.systemUptime
-        case .changed:
-            guard activeCloseSwipe === gesture else { return }
-            let position = direction * gesture.translation(in: view).x
-            let movement = position - closeSwipeMovementAnchor
-            if abs(movement) >= 3 {
-                closeSwipeMovementAnchor = position
-                if movement > 0 { lastCloseSwipeAdvance = ProcessInfo.processInfo.systemUptime }
-            }
-        case .ended, .cancelled, .failed:
-            guard activeCloseSwipe === gesture else { return }
-            activeCloseSwipe = nil
-            guard gesture.state == .ended, canClose else { return }
-            let translation = direction * gesture.translation(in: view).x
-            let speed = direction * gesture.velocity(in: view).x
-            let fromEdge = gesture === edgeSwipe || contentSwipeNearEdge
-            let minDistance: CGFloat = fromEdge ? 36 : 64
-            let quickDistance: CGFloat = fromEdge ? 18 : 34
-            let quickSpeed: CGFloat = fromEdge ? 360 : 500
-            let stationary = ProcessInfo.processInfo.systemUptime - lastCloseSwipeAdvance
-            if stationary < 0.25 && speed > -280 &&
-                (translation >= minDistance || (translation >= quickDistance && speed >= quickSpeed)) {
-                closePage()
-            }
-        default:
-            break
-        }
     }
 }
 
