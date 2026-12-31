@@ -42,7 +42,7 @@ YTMirror 是一款适用于 iOS YouTube 的水平镜像插件，最初旨在辅�
 
 本项目采用 MIT 许可证，详见 [LICENSE](LICENSE)。
 
-Copyright © 2026 1532283941
+Copyright © 2026 etimologi
 
 ### 致谢
 
@@ -91,7 +91,7 @@ This project was jointly developed by me and the [ChatGPT](https://chatgpt.com/)
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE).
 
-Copyright © 2026 1532283941
+Copyright © 2026 etimologi
 
 ### Acknowledgments
 
